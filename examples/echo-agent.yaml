@@ -1,0 +1,3 @@
+adapter: subprocess
+agent_id: "echo-agent"
+command: ["python", "-m", "cloud_benchmark.agents.examples.echo_agent"]

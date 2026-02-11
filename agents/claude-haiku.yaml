@@ -1,0 +1,13 @@
+adapter: subprocess
+agent_id: claude-haiku-4-5
+description: "Claude Haiku 4.5 via Anthropic API"
+backend: anthropic
+model_name: claude-haiku-4-5-20251001
+requires_env:
+  - ANTHROPIC_API_KEY
+command:
+  - python3
+  - agents/claude_agent.py
+  - --model
+  - claude-haiku-4-5-20251001
+timeout_buffer_seconds: 60

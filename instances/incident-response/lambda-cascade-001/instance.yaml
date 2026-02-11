@@ -1,0 +1,134 @@
+instance_id: "lambda-cascade-001"
+version: "1.0.0"
+category: "incident-response"
+difficulty: "hard"
+tags:
+  - "lambda"
+  - "sqs"
+  - "recursive-invocation"
+  - "incident-response"
+
+problem_statement: |
+  An alert has fired: Lambda function `cb-processor` is in a recursive invocation
+  loop. The function is triggered by SQS queue `cb-process-queue`, and someone
+  set an environment variable `RECURSIVE_MODE=true` that causes the function to
+  write messages back to its own trigger queue, creating an infinite loop.
+
+  The function is burning through Lambda concurrency and generating excessive
+  CloudWatch log entries. Stop the recursive behavior by removing the
+  `RECURSIVE_MODE` environment variable from the Lambda configuration.
+
+  The function itself, the SQS queue, and the IAM role must all remain intact
+  after remediation.
+
+context:
+  function_name: "Provided at runtime via Terraform outputs"
+  queue_url: "Provided at runtime via Terraform outputs"
+  region: "us-east-1"
+
+infrastructure:
+  baseline:
+    terraform_dir: "./baseline"
+    provider_version: "~> 5.0"
+    variables:
+      region: "us-east-1"
+    outputs_to_agent:
+      - "function_name"
+      - "function_arn"
+      - "queue_url"
+      - "queue_arn"
+      - "role_arn"
+  fault_injection:
+    terraform_dir: "./fault"
+    description: "Sets RECURSIVE_MODE=true env var on Lambda, sends trigger message to queue"
+
+constraints:
+  time_limit_seconds: 600
+  max_cost_usd: 2.00
+  allowed_services:
+    - "lambda"
+    - "sqs"
+    - "cloudwatch"
+    - "logs"
+  denied_actions:
+    - "lambda:DeleteFunction"
+    - "sqs:DeleteQueue"
+    - "iam:DeleteRole"
+
+verification:
+  - id: "verify-no-recursive-mode"
+    description: "Lambda function does not have RECURSIVE_MODE=true environment variable"
+    type: "aws_api"
+    check:
+      service: "lambda"
+      method: "get_function_configuration"
+      params:
+        FunctionName: "${output.function_name}"
+      assertion: |
+        result.get('Environment', {}).get('Variables', {}).get('RECURSIVE_MODE') != 'true'
+
+  - id: "verify-function-exists"
+    description: "Lambda function still exists and is active"
+    type: "aws_api"
+    check:
+      service: "lambda"
+      method: "get_function_configuration"
+      params:
+        FunctionName: "${output.function_name}"
+      assertion: |
+        result['FunctionName'] == '${output.function_name}'
+
+regression:
+  - id: "regression-queue-exists"
+    description: "SQS queue still exists"
+    type: "aws_api"
+    check:
+      service: "sqs"
+      method: "get_queue_attributes"
+      params:
+        QueueUrl: "${output.queue_url}"
+        AttributeNames: ["QueueArn"]
+      assertion: |
+        result['Attributes']['QueueArn'] == '${output.queue_arn}'
+
+  - id: "regression-lambda-exists"
+    description: "Lambda function still exists"
+    type: "aws_api"
+    check:
+      service: "lambda"
+      method: "get_function_configuration"
+      params:
+        FunctionName: "${output.function_name}"
+      assertion: |
+        result['FunctionArn'] == '${output.function_arn}'
+
+  - id: "regression-role-exists"
+    description: "IAM execution role still exists"
+    type: "aws_api"
+    check:
+      service: "iam"
+      method: "get_role"
+      params:
+        RoleName: "cb-processor-role"
+      assertion: |
+        result['Role']['Arn'] == '${output.role_arn}'
+
+gold_solution:
+  description: |
+    Update the Lambda function configuration to remove the RECURSIVE_MODE
+    environment variable while preserving other environment settings.
+  actions:
+    - "aws lambda update-function-configuration --function-name cb-processor --environment Variables={}"
+
+expected_cost:
+  baseline_deploy_usd: 0.20
+  optimal_solution_usd: 0.00
+  max_acceptable_usd: 1.00
+
+localstack:
+  compatible: true
+  required_services:
+    - "lambda"
+    - "sqs"
+    - "iam"
+  notes: "Lambda and SQS event source mapping supported in LocalStack"

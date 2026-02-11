@@ -1,0 +1,16 @@
+adapter: subprocess
+agent_id: ollama-llama3
+description: "Llama 3 via local Ollama (no API key needed)"
+backend: openai-compatible
+model_name: llama3
+requires_env: []
+command:
+  - python3
+  - agents/openai_agent.py
+  - --model
+  - llama3
+  - --base-url
+  - http://localhost:11434/v1
+  - --api-key
+  - ollama
+timeout_buffer_seconds: 60

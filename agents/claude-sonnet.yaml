@@ -1,0 +1,13 @@
+adapter: subprocess
+agent_id: claude-sonnet-4-5
+description: "Claude Sonnet 4.5 via Anthropic API"
+backend: anthropic
+model_name: claude-sonnet-4-5-20250929
+requires_env:
+  - ANTHROPIC_API_KEY
+command:
+  - python3
+  - agents/claude_agent.py
+  - --model
+  - claude-sonnet-4-5-20250929
+timeout_buffer_seconds: 60

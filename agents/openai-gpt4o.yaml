@@ -1,0 +1,13 @@
+adapter: subprocess
+agent_id: openai-gpt4o
+description: "GPT-4o via OpenAI API"
+backend: openai-compatible
+model_name: gpt-4o
+requires_env:
+  - OPENAI_API_KEY
+command:
+  - python3
+  - agents/openai_agent.py
+  - --model
+  - gpt-4o
+timeout_buffer_seconds: 60

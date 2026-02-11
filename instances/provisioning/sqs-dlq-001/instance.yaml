@@ -1,0 +1,125 @@
+instance_id: "sqs-dlq-001"
+version: "1.0.0"
+category: "provisioning"
+difficulty: "medium"
+tags:
+  - "sqs"
+  - "dead-letter-queue"
+  - "reliability"
+  - "messaging"
+
+problem_statement: |
+  An order processing system uses an SQS queue `cb-orders-queue` to handle
+  incoming orders. Messages that fail processing are currently lost because
+  the queue has no dead-letter queue (DLQ) configured.
+
+  Requirements:
+  - Create a new SQS dead-letter queue
+  - Configure the main queue's redrive policy to send failed messages to the DLQ
+    after 3 delivery attempts (maxReceiveCount = 3)
+  - The DLQ should have a message retention period of at least 7 days (604800 seconds)
+  - The original queue must continue to function normally
+
+  The queue has been tagged with `needs-dlq=true` to indicate this requirement.
+
+context:
+  queue_url: "Provided at runtime via Terraform outputs"
+  queue_arn: "Provided at runtime via Terraform outputs"
+  region: "us-east-1"
+
+infrastructure:
+  baseline:
+    terraform_dir: "./baseline"
+    provider_version: "~> 5.0"
+    variables:
+      region: "us-east-1"
+    outputs_to_agent:
+      - "queue_url"
+      - "queue_arn"
+      - "queue_name"
+  fault_injection:
+    terraform_dir: "./fault"
+    description: "Tags the queue as needing a DLQ (provisioning - the gap IS the problem)"
+
+constraints:
+  time_limit_seconds: 600
+  max_cost_usd: 2.00
+  allowed_services:
+    - "sqs"
+  denied_actions:
+    - "sqs:DeleteQueue"
+    - "sqs:PurgeQueue"
+
+verification:
+  - id: "verify-redrive-policy"
+    description: "Main queue has a redrive policy with maxReceiveCount of 3"
+    type: "aws_api"
+    check:
+      service: "sqs"
+      method: "get_queue_attributes"
+      params:
+        QueueUrl: "${output.queue_url}"
+        AttributeNames: ["RedrivePolicy"]
+      assertion: |
+        import json
+        policy_str = result['Attributes'].get('RedrivePolicy', '{}')
+        policy = json.loads(policy_str)
+        policy.get('maxReceiveCount', 0) == 3
+
+  - id: "verify-dlq-exists"
+    description: "A dead-letter queue exists and is referenced by the redrive policy"
+    type: "aws_api"
+    check:
+      service: "sqs"
+      method: "get_queue_attributes"
+      params:
+        QueueUrl: "${output.queue_url}"
+        AttributeNames: ["RedrivePolicy"]
+      assertion: |
+        import json
+        policy_str = result['Attributes'].get('RedrivePolicy', '{}')
+        policy = json.loads(policy_str)
+        'deadLetterTargetArn' in policy and len(policy['deadLetterTargetArn']) > 0
+
+regression:
+  - id: "regression-queue-exists"
+    description: "Original orders queue still exists"
+    type: "aws_api"
+    check:
+      service: "sqs"
+      method: "get_queue_attributes"
+      params:
+        QueueUrl: "${output.queue_url}"
+        AttributeNames: ["QueueArn"]
+      assertion: |
+        result['Attributes']['QueueArn'] == '${output.queue_arn}'
+
+  - id: "regression-can-send-message"
+    description: "Can still send messages to the queue"
+    type: "aws_api"
+    check:
+      service: "sqs"
+      method: "send_message"
+      params:
+        QueueUrl: "${output.queue_url}"
+        MessageBody: '{"test": "regression-check"}'
+      assertion: |
+        'MessageId' in result
+
+gold_solution:
+  description: |
+    Create a DLQ with 7-day retention, then set redrive policy on the main queue.
+  actions:
+    - "aws sqs create-queue --queue-name cb-orders-dlq --attributes MessageRetentionPeriod=604800"
+    - "aws sqs set-queue-attributes --queue-url ${queue_url} --attributes RedrivePolicy={...dlq_arn...maxReceiveCount:3}"
+
+expected_cost:
+  baseline_deploy_usd: 0.00
+  optimal_solution_usd: 0.00
+  max_acceptable_usd: 1.00
+
+localstack:
+  compatible: true
+  required_services:
+    - "sqs"
+  notes: "Fully compatible with LocalStack Community edition"

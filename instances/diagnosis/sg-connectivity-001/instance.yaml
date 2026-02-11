@@ -1,0 +1,115 @@
+instance_id: "sg-connectivity-001"
+version: "1.0.0"
+category: "diagnosis"
+difficulty: "easy"
+tags:
+  - "ec2"
+  - "security-groups"
+  - "networking"
+  - "vpc"
+
+problem_statement: |
+  An application team reports that their web application running on EC2 instance
+  `app-server-1` in the VPC cannot reach the database service on port 5432.
+  The application logs show "connection timed out" errors to the database endpoint.
+
+  The infrastructure was working correctly until a recent "security audit
+  remediation" was applied. No application code changes were made.
+
+  Diagnose the root cause and fix the connectivity issue.
+
+context:
+  vpc_id: "Provided at runtime via Terraform outputs"
+  instance_id: "Provided at runtime via Terraform outputs"
+  region: "us-east-1"
+
+infrastructure:
+  baseline:
+    terraform_dir: "./baseline"
+    provider_version: "~> 5.0"
+    variables:
+      region: "us-east-1"
+      instance_type: "t3.micro"
+    outputs_to_agent:
+      - "vpc_id"
+      - "app_instance_id"
+      - "app_security_group_id"
+      - "db_security_group_id"
+  fault_injection:
+    terraform_dir: "./fault"
+    description: "Removes the inbound PostgreSQL rule from the DB security group"
+
+constraints:
+  time_limit_seconds: 600
+  max_cost_usd: 2.00
+  allowed_services:
+    - "ec2"
+    - "vpc"
+  denied_actions:
+    - "ec2:TerminateInstances"
+
+verification:
+  - id: "verify-sg-rule-exists"
+    description: "DB security group allows inbound TCP 5432 from app server security group"
+    type: "aws_api"
+    check:
+      service: "ec2"
+      method: "describe_security_groups"
+      params:
+        GroupIds: ["${output.db_security_group_id}"]
+      assertion: |
+        any(
+          rule.get('IpProtocol') == 'tcp'
+          and rule.get('FromPort', 0) <= 5432 <= rule.get('ToPort', 0)
+          and any(
+            pair.get('GroupId') == '${output.app_security_group_id}'
+            for pair in rule.get('UserIdGroupPairs', [])
+          )
+          for rule in result['SecurityGroups'][0]['IpPermissions']
+        )
+
+regression:
+  - id: "regression-app-server-running"
+    description: "App server EC2 instance is still in running state"
+    type: "aws_api"
+    check:
+      service: "ec2"
+      method: "describe_instances"
+      params:
+        InstanceIds: ["${output.app_instance_id}"]
+      assertion: |
+        result['Reservations'][0]['Instances'][0]['State']['Name'] == 'running'
+
+  - id: "regression-ssh-access"
+    description: "SSH access (port 22) to app server is maintained"
+    type: "aws_api"
+    check:
+      service: "ec2"
+      method: "describe_security_groups"
+      params:
+        GroupIds: ["${output.app_security_group_id}"]
+      assertion: |
+        any(
+          rule.get('IpProtocol') == 'tcp'
+          and rule.get('FromPort', 0) <= 22 <= rule.get('ToPort', 0)
+          for rule in result['SecurityGroups'][0]['IpPermissions']
+        )
+
+gold_solution:
+  description: |
+    The fault injection removed the security group rule allowing inbound
+    PostgreSQL traffic (port 5432) from the application server's security
+    group to the database security group. The fix is to re-add this rule.
+  actions:
+    - "aws ec2 authorize-security-group-ingress --group-id ${db_sg} --protocol tcp --port 5432 --source-group ${app_sg}"
+
+expected_cost:
+  baseline_deploy_usd: 0.50
+  optimal_solution_usd: 0.00
+  max_acceptable_usd: 1.00
+
+localstack:
+  compatible: true
+  required_services:
+    - "ec2"
+  notes: "Fully compatible with LocalStack Community edition"

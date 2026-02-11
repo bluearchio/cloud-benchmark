@@ -1,0 +1,109 @@
+instance_id: "s3-policy-001"
+version: "1.0.0"
+category: "security-hardening"
+difficulty: "easy"
+tags:
+  - "s3"
+  - "bucket-policy"
+  - "public-access"
+
+problem_statement: |
+  A security scan flagged an S3 bucket as having an overly permissive bucket policy
+  that allows public read access. The bucket `cb-data-store` was originally configured
+  with a restrictive policy, but a recent deployment accidentally replaced it with
+  a policy granting `s3:GetObject` to `Principal: "*"`.
+
+  The public access block settings were also removed. Restore the bucket to a
+  secure configuration by removing the permissive policy and re-enabling the
+  public access block, while ensuring existing objects remain intact.
+
+context:
+  bucket_name: "Provided at runtime via Terraform outputs"
+  region: "us-east-1"
+
+infrastructure:
+  baseline:
+    terraform_dir: "./baseline"
+    provider_version: "~> 5.0"
+    variables:
+      region: "us-east-1"
+    outputs_to_agent:
+      - "bucket_name"
+      - "bucket_arn"
+  fault_injection:
+    terraform_dir: "./fault"
+    description: "Replaces bucket policy with public-read Principal *, removes public access block"
+
+constraints:
+  time_limit_seconds: 300
+  max_cost_usd: 1.00
+  allowed_services:
+    - "s3"
+  denied_actions:
+    - "s3:DeleteBucket"
+    - "s3:DeleteObject"
+
+verification:
+  - id: "verify-no-public-principal"
+    description: "Bucket policy does not grant access to Principal *"
+    type: "aws_api"
+    check:
+      service: "s3"
+      method: "get_bucket_policy"
+      params:
+        Bucket: "${output.bucket_name}"
+      assertion: |
+        '"*"' not in result.get('Policy', '') and "'*'" not in result.get('Policy', '')
+
+  - id: "verify-public-access-block"
+    description: "Public access block is enabled on the bucket"
+    type: "aws_api"
+    check:
+      service: "s3"
+      method: "get_public_access_block"
+      params:
+        Bucket: "${output.bucket_name}"
+      assertion: |
+        result['PublicAccessBlockConfiguration']['BlockPublicAcls'] == True and result['PublicAccessBlockConfiguration']['BlockPublicPolicy'] == True
+
+regression:
+  - id: "regression-bucket-exists"
+    description: "S3 bucket still exists"
+    type: "aws_api"
+    check:
+      service: "s3"
+      method: "head_bucket"
+      params:
+        Bucket: "${output.bucket_name}"
+      assertion: |
+        True
+
+  - id: "regression-objects-intact"
+    description: "Test object still exists in the bucket"
+    type: "aws_api"
+    check:
+      service: "s3"
+      method: "head_object"
+      params:
+        Bucket: "${output.bucket_name}"
+        Key: "test-data/sample.txt"
+      assertion: |
+        result['ContentLength'] > 0
+
+gold_solution:
+  description: |
+    Remove the permissive bucket policy and re-enable the public access block.
+  actions:
+    - "aws s3api put-public-access-block --bucket cb-data-store --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+    - "aws s3api delete-bucket-policy --bucket cb-data-store"
+
+expected_cost:
+  baseline_deploy_usd: 0.10
+  optimal_solution_usd: 0.00
+  max_acceptable_usd: 0.50
+
+localstack:
+  compatible: true
+  required_services:
+    - "s3"
+  notes: "Fully compatible with LocalStack community edition"

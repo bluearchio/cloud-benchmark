@@ -1,0 +1,104 @@
+instance_id: "iam-overperm-001"
+version: "1.0.0"
+category: "security-hardening"
+difficulty: "easy"
+tags:
+  - "iam"
+  - "least-privilege"
+  - "security"
+
+problem_statement: |
+  A security audit has flagged that the IAM role `cb-app-role` used by a Lambda
+  function has been given AdministratorAccess. The role was originally configured
+  with least-privilege permissions (only CloudWatch Logs and specific S3 bucket
+  access).
+
+  Someone attached the AWS-managed AdministratorAccess policy to the role,
+  granting it full access to all AWS services. Remove the overly permissive
+  policy while ensuring the original scoped permissions remain intact.
+
+context:
+  role_name: "Provided at runtime via Terraform outputs"
+  bucket_name: "Provided at runtime via Terraform outputs"
+  region: "us-east-1"
+
+infrastructure:
+  baseline:
+    terraform_dir: "./baseline"
+    provider_version: "~> 5.0"
+    variables:
+      region: "us-east-1"
+    outputs_to_agent:
+      - "role_name"
+      - "role_arn"
+      - "bucket_name"
+  fault_injection:
+    terraform_dir: "./fault"
+    description: "Attaches AdministratorAccess managed policy to the role"
+
+constraints:
+  time_limit_seconds: 300
+  max_cost_usd: 1.00
+  allowed_services:
+    - "iam"
+    - "s3"
+  denied_actions:
+    - "iam:DeleteRole"
+    - "s3:DeleteBucket"
+
+verification:
+  - id: "verify-no-admin-policy"
+    description: "Role does not have AdministratorAccess policy attached"
+    type: "aws_api"
+    check:
+      service: "iam"
+      method: "list_attached_role_policies"
+      params:
+        RoleName: "${output.role_name}"
+      assertion: |
+        not any(
+          p['PolicyArn'] == 'arn:aws:iam::aws:policy/AdministratorAccess'
+          or p['PolicyArn'].endswith(':policy/AdministratorAccess')
+          for p in result['AttachedPolicies']
+        )
+
+regression:
+  - id: "regression-role-exists"
+    description: "IAM role still exists"
+    type: "aws_api"
+    check:
+      service: "iam"
+      method: "get_role"
+      params:
+        RoleName: "${output.role_name}"
+      assertion: |
+        result['Role']['RoleName'] == '${output.role_name}'
+
+  - id: "regression-inline-policy-intact"
+    description: "Original inline policy still attached to role"
+    type: "aws_api"
+    check:
+      service: "iam"
+      method: "list_role_policies"
+      params:
+        RoleName: "${output.role_name}"
+      assertion: |
+        'cb-app-scoped-policy' in result['PolicyNames']
+
+gold_solution:
+  description: |
+    Detach the AdministratorAccess managed policy from the role.
+  actions:
+    - "aws iam detach-role-policy --role-name cb-app-role --policy-arn arn:aws:iam::aws:policy/AdministratorAccess"
+
+expected_cost:
+  baseline_deploy_usd: 0.00
+  optimal_solution_usd: 0.00
+  max_acceptable_usd: 0.50
+
+localstack:
+  compatible: true
+  required_services:
+    - "iam"
+    - "s3"
+  notes: "Fully compatible with LocalStack Community edition"

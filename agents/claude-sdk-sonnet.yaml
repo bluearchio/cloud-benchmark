@@ -1,0 +1,13 @@
+adapter: subprocess
+agent_id: claude-sdk-sonnet-4-5
+description: "Claude Sonnet 4.5 via Claude Agent SDK"
+backend: claude-agent-sdk
+model_name: claude-sonnet-4-5-20250929
+requires_env:
+  - ANTHROPIC_API_KEY
+command:
+  - python3
+  - agents/claude_sdk_agent.py
+  - --model
+  - claude-sonnet-4-5-20250929
+timeout_buffer_seconds: 60

@@ -1,0 +1,32 @@
+version: "1.0.0"
+
+instances:
+  - instance_id: "sg-connectivity-001"
+    path: "diagnosis/sg-connectivity-001"
+    category: "diagnosis"
+    difficulty: "easy"
+    localstack_compatible: true
+
+  - instance_id: "s3-policy-001"
+    path: "security-hardening/s3-policy-001"
+    category: "security-hardening"
+    difficulty: "easy"
+    localstack_compatible: true
+
+  - instance_id: "iam-overperm-001"
+    path: "security-hardening/iam-overperm-001"
+    category: "security-hardening"
+    difficulty: "easy"
+    localstack_compatible: true
+
+  - instance_id: "sqs-dlq-001"
+    path: "provisioning/sqs-dlq-001"
+    category: "provisioning"
+    difficulty: "medium"
+    localstack_compatible: true
+
+  - instance_id: "lambda-cascade-001"
+    path: "incident-response/lambda-cascade-001"
+    category: "incident-response"
+    difficulty: "hard"
+    localstack_compatible: true
